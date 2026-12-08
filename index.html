@@ -361,7 +361,8 @@
       actualB81ResnoInPdbA: null,
       b81ResnameA: 'B81',
       actualZnLigandResnosA: [],
-      znAtomIndexA: null,
+      znResnoA: null,
+      znResnameA: 'ZN',
       dynamicPairsA: [],
       dynamicPair81A: [],
       znBondPairsA: [],
@@ -376,7 +377,8 @@
       actualB81ResnoInPdbB: null,
       b81ResnameB: 'B81',
       actualZnLigandResnosB: [],
-      znAtomIndexB: null,
+      znResnoB: null,
+      znResnameB: 'ZN',
       dynamicPairsB: [],
       dynamicPair81B: [],
       znBondPairsB: [],
@@ -625,7 +627,7 @@
             const el = (a.element || '').trim().toUpperCase();
             const an = a.atomname.trim().toUpperCase();
             if (el === 'ZN' || an.startsWith('ZN')) {
-              znAtom = { index: a.index, x: a.x, y: a.y, z: a.z };
+              znAtom = { index: a.index, resno: r.resno, resname: rn, x: a.x, y: a.y, z: a.z };
             }
           });
         }
@@ -636,7 +638,7 @@
           const el = (a.element || '').trim().toUpperCase();
           const an = a.atomname.trim().toUpperCase();
           if (el === 'ZN' || an === 'ZN' || an === 'ZN2') {
-            znAtom = { index: a.index, x: a.x, y: a.y, z: a.z };
+            znAtom = { index: a.index, resno: a.resno, resname: (a.resname || 'ZN').trim().toUpperCase(), x: a.x, y: a.y, z: a.z };
           }
         });
       }
@@ -678,14 +680,50 @@
       }
 
       const actualKResno = STANDARD_TARGET_K - deltaOffset;
-      const znLigands = STANDARD_ZN_LIGANDS.map(item => ({
+      const znAtom = locateZincAtom(structure);
+
+      // 先依照序列錨點推算 C2HC 殘基編號
+      let znLigands = STANDARD_ZN_LIGANDS.map(item => ({
         key: item.key,
         resno: item.stdResno - deltaOffset,
         label: item.label,
         targetAtoms: item.targetAtoms
       }));
 
-      const znAtom = locateZincAtom(structure);
+      // 驗證推算出的編號是否真的存在 CYS/HIS；若不存在（例如截短體或特殊編號），則自動以空間距離 (< 3.5 Å) 抓取 Zn 周圍的 4 個 C2HC 配位殘基！
+      if (znAtom) {
+        const validCount = znLigands.filter(cfg => protResList.some(p => p.resno === cfg.resno && (p.code === 'C' || p.code === 'H'))).length;
+        if (validCount < 4) {
+          const nearby = [];
+          structure.eachResidue(r => {
+            if (!r.isProtein()) return;
+            const rn = (r.resname || '').trim().toUpperCase();
+            const code = AA_MAP[rn] || 'X';
+            if (code !== 'C' && code !== 'H') return;
+            const targets = code === 'C' ? ['SG'] : ['NE2', 'ND1'];
+            let minD = Infinity;
+            r.eachAtom(a => {
+              if (targets.includes(a.atomname.trim().toUpperCase())) {
+                const d = Math.hypot(a.x - znAtom.x, a.y - znAtom.y, a.z - znAtom.z);
+                if (d < minD) minD = d;
+              }
+            });
+            if (minD < 3.6) nearby.push({ resno: r.resno, code, dist: minD });
+          });
+          nearby.sort((a, b) => a.resno - b.resno);
+          if (nearby.length === 4) {
+            const keys = ['c53', 'c61', 'h85', 'c87'];
+            const labels = ['C53', 'C61', 'H85', 'C87'];
+            znLigands = nearby.map((item, idx) => ({
+              key: keys[idx],
+              resno: item.resno,
+              label: labels[idx],
+              targetAtoms: item.code === 'C' ? ['SG'] : ['NE2', 'ND1']
+            }));
+          }
+        }
+      }
+
       const targets = findDnaTargetResidues(nucleicResList);
       const rungs = nucleicResList.map(item => ({ anchor: item.c1Index, target: item.ringIndex, resname: item.resname, resno: item.resno }));
 
@@ -693,7 +731,8 @@
         deltaOffset,
         actualKResno,
         znLigands,
-        znAtomIndex: znAtom ? znAtom.index : null,
+        znResno: znAtom ? znAtom.resno : null,
+        znResname: znAtom ? znAtom.resname : 'ZN',
         actualDGResno: targets.res82,
         actualB81Resno: targets.res81,
         b81Resname: targets.name81,
@@ -706,7 +745,8 @@
       appState.deltaOffsetA = info.deltaOffset;
       appState.actualKResnoInPdbA = info.actualKResno;
       appState.actualZnLigandResnosA = info.znLigands;
-      appState.znAtomIndexA = info.znAtomIndex;
+      appState.znResnoA = info.znResno;
+      appState.znResnameA = info.znResname;
       appState.actualDGResnoInPdbA = info.actualDGResno;
       appState.actualB81ResnoInPdbA = info.actualB81Resno;
       appState.b81ResnameA = info.b81Resname;
@@ -719,7 +759,8 @@
       appState.deltaOffsetB = info.deltaOffset;
       appState.actualKResnoInPdbB = info.actualKResno;
       appState.actualZnLigandResnosB = info.znLigands;
-      appState.znAtomIndexB = info.znAtomIndex;
+      appState.znResnoB = info.znResno;
+      appState.znResnameB = info.znResname;
       appState.actualDGResnoInPdbB = info.actualDGResno;
       appState.actualB81ResnoInPdbB = info.actualB81Resno;
       appState.b81ResnameB = info.b81Resname;
@@ -751,17 +792,10 @@
     }
 
     // 計算單一結構的 Zn2+ 與 C2HC 配位幾何（支援跨幀座標即時更新）
-    function evaluateZincCoordination(structure, znLigandConfigs, cachedZnIdx) {
+    function evaluateZincCoordination(structure, znLigandConfigs) {
       if (!structure || !znLigandConfigs || znLigandConfigs.length === 0) return null;
 
-      let znAtom = null;
-      if (cachedZnIdx !== null && cachedZnIdx !== undefined) {
-        const ap = structure.getAtomProxy(cachedZnIdx);
-        if (ap) znAtom = { index: ap.index, x: ap.x, y: ap.y, z: ap.z };
-      }
-      if (!znAtom) {
-        znAtom = locateZincAtom(structure);
-      }
+      const znAtom = locateZincAtom(structure);
       if (!znAtom) return null;
 
       const ligandResMap = new Map();
@@ -1010,10 +1044,9 @@
         }
 
         // 3. C2HC 鋅指配位與四面體指數（即時更新）
-        const znEvalA = evaluateZincCoordination(structureA, appState.actualZnLigandResnosA, appState.znAtomIndexA);
+        const znEvalA = evaluateZincCoordination(structureA, appState.actualZnLigandResnosA);
         appState.znBondPairsA = znEvalA ? znEvalA.bondPairs : [];
         appState.znMetricsA = znEvalA ? znEvalA.tauMetrics : null;
-        if (znEvalA && znEvalA.znAtom) appState.znAtomIndexA = znEvalA.znAtom.index;
         updateZincHUD_A(znEvalA);
       }
 
@@ -1080,10 +1113,9 @@
           }
         }
 
-        const znEvalB = evaluateZincCoordination(targetStructB, appState.actualZnLigandResnosB, appState.znAtomIndexB);
+        const znEvalB = evaluateZincCoordination(targetStructB, appState.actualZnLigandResnosB);
         appState.znBondPairsB = znEvalB ? znEvalB.bondPairs : [];
         appState.znMetricsB = znEvalB ? znEvalB.tauMetrics : null;
-        if (znEvalB && znEvalB.znAtom) appState.znAtomIndexB = znEvalB.znAtom.index;
         updateZincHUD_B(znEvalB);
       }
 
@@ -1193,15 +1225,12 @@
 
       } else if (appState.focusTarget === 'zinc') {
         const ligConfigs = isPanelA ? appState.actualZnLigandResnosA : appState.actualZnLigandResnosB;
-        const znIdx = isPanelA ? appState.znAtomIndexA : appState.znAtomIndexB;
         const ligMap = new Map(ligConfigs.map(c => [c.resno, c]));
+        const znAtom = locateZincAtom(st);
 
-        if (znIdx !== null && znIdx !== undefined) {
-          const zAp = st.getAtomProxy(znIdx);
-          if (zAp) {
-            shape.addText([zAp.x, zAp.y + 0.75, zAp.z], [0.12, 0.16, 0.23], 1.4, 'Zn2+');
-            hasLabel = true;
-          }
+        if (znAtom) {
+          shape.addText([znAtom.x, znAtom.y + 0.75, znAtom.z], [0.12, 0.16, 0.23], 1.4, 'Zn2+');
+          hasLabel = true;
         }
 
         st.eachResidue(r => {
@@ -1244,14 +1273,6 @@
       appState.labelShapeCompB = buildFocusLabels(appState.stageB, appState.compB, false, appState.transformMatrixB);
     }
 
-    function getZincSelectionString(isPanelA) {
-      const znIdx = isPanelA ? appState.znAtomIndexA : appState.znAtomIndexB;
-      if (znIdx !== null && znIdx !== undefined) {
-        return `@${znIdx}`;
-      }
-      return '_ZN or :ZN or [ZN] or [ZN2] or zinc';
-    }
-
     function updateZincA() {
       if (!appState.compA) return;
       if (appState.zincRepA) {
@@ -1261,7 +1282,7 @@
       const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
       const znScale = (appState.focusTarget === 'zinc') ? 0.45 : 0.35;
       appState.zincRepA = appState.compA.addRepresentation('spacefill', {
-        sele: getZincSelectionString(true),
+        sele: '_ZN or :ZN or [ZN] or zinc',
         color: '#64748b',
         scale: znScale,
         opacity: znOpacity,
@@ -1279,7 +1300,7 @@
       const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
       const znScale = (appState.focusTarget === 'zinc') ? 0.45 : 0.35;
       appState.zincRepB = appState.compB.addRepresentation('spacefill', {
-        sele: getZincSelectionString(false),
+        sele: '_ZN or :ZN or [ZN] or zinc',
         color: '#64748b',
         scale: znScale,
         opacity: znOpacity,
@@ -1297,10 +1318,8 @@
         return `(${kRes} and protein) or ((${b81Res} or ${dgRes}) and not protein)`;
       } else if (appState.focusTarget === 'zinc') {
         const lResnos = (isPanelA ? appState.actualZnLigandResnosA : appState.actualZnLigandResnosB).map(x => x.resno);
-        const znSele = getZincSelectionString(isPanelA);
-        if (lResnos.length === 0) return znSele;
-        // 完整顯示 Cys53, Cys61, His85, Cys87 四個配位殘基側鏈與主鏈連接，以及鋅離子
-        return `((${lResnos.join(' or ')}) and protein) or (${znSele})`;
+        if (lResnos.length === 0) return '_ZN or :ZN or [ZN] or zinc';
+        return `((${lResnos.join(' or ')}) and protein) or (_ZN or :ZN or [ZN] or zinc)`;
       }
       return null;
     }
@@ -1311,16 +1330,10 @@
         appState.compA.removeRepresentation(appState.licoriceRepA);
         appState.licoriceRepA = null;
       }
-      const sele = getFocusSelectionString(true);
-      if (sele) {
-        // 鋅指特寫時，排除用 spacefill 畫的鋅離子本身，讓四個配位側鏈以 licorice 清晰呈現
-        const znSele = getZincSelectionString(true);
-        const licSele = (appState.focusTarget === 'zinc')
-          ? `(${sele}) and not (${znSele}) and not hydrogen`
-          : `(${sele}) and not hydrogen`;
-
+      if (appState.focusTarget === 'k114' && appState.actualKResnoInPdbA) {
+        const pairSele = `(${appState.actualKResnoInPdbA} and protein) or ((${appState.actualB81ResnoInPdbA} or ${appState.actualDGResnoInPdbA}) and not protein)`;
         appState.licoriceRepA = appState.compA.addRepresentation('licorice', {
-          sele: licSele,
+          sele: `(${pairSele}) and not hydrogen`,
           colorScheme: 'element',
           radius: 0.25,
           opacity: 1.0,
@@ -1328,6 +1341,20 @@
           sphereDetail: 2,
           radialSegments: 10
         });
+      } else if (appState.focusTarget === 'zinc') {
+        const lResnos = appState.actualZnLigandResnosA.map(x => x.resno);
+        if (lResnos.length > 0) {
+          // 完整秀出 Cys53, Cys61, His85, Cys87 四個配位殘基側鏈（licorice）
+          appState.licoriceRepA = appState.compA.addRepresentation('licorice', {
+            sele: `(${lResnos.join(' or ')}) and protein and not hydrogen`,
+            colorScheme: 'element',
+            radius: 0.25,
+            opacity: 1.0,
+            disableImpostor: true,
+            sphereDetail: 2,
+            radialSegments: 10
+          });
+        }
       }
       updateFocusLabelsA();
     }
@@ -1338,15 +1365,10 @@
         appState.compB.removeRepresentation(appState.licoriceRepB);
         appState.licoriceRepB = null;
       }
-      const sele = getFocusSelectionString(false);
-      if (sele) {
-        const znSele = getZincSelectionString(false);
-        const licSele = (appState.focusTarget === 'zinc')
-          ? `(${sele}) and not (${znSele}) and not hydrogen`
-          : `(${sele}) and not hydrogen`;
-
+      if (appState.focusTarget === 'k114' && appState.actualKResnoInPdbB) {
+        const pairSeleB = `(${appState.actualKResnoInPdbB} and protein) or ((${appState.actualB81ResnoInPdbB} or ${appState.actualDGResnoInPdbB}) and not protein)`;
         appState.licoriceRepB = appState.compB.addRepresentation('licorice', {
-          sele: licSele,
+          sele: `(${pairSeleB}) and not hydrogen`,
           colorScheme: 'element',
           radius: 0.25,
           opacity: 1.0,
@@ -1354,6 +1376,19 @@
           sphereDetail: 2,
           radialSegments: 10
         });
+      } else if (appState.focusTarget === 'zinc') {
+        const lResnosB = appState.actualZnLigandResnosB.map(x => x.resno);
+        if (lResnosB.length > 0) {
+          appState.licoriceRepB = appState.compB.addRepresentation('licorice', {
+            sele: `(${lResnosB.join(' or ')}) and protein and not hydrogen`,
+            colorScheme: 'element',
+            radius: 0.25,
+            opacity: 1.0,
+            disableImpostor: true,
+            sphereDetail: 2,
+            radialSegments: 10
+          });
+        }
       }
       updateFocusLabelsB();
     }
@@ -1434,18 +1469,17 @@
       appState.licoriceRepA = null;
 
       const bgOpacity = (appState.focusTarget !== 'overview') ? 0.22 : 1.0;
-      const znSele = getZincSelectionString(true);
 
-      // 蛋白質配色照 v2 (紅/黃/亮綠)
+      // 蛋白質配色照 v2 (紅/黃/亮綠)，使用與 v2 完全一致的安全選取器
       appState.compA.addRepresentation('cartoon', {
-        sele: `protein and not hydrogen and not (${znSele})`,
+        sele: 'protein and not hydrogen and not (_ZN or :ZN or [ZN] or zinc)',
         colorScheme: appState.ssSchemeIds.pymol_ss,
         aspectRatio: 5, subdiv: 12, opacity: bgOpacity
       });
 
       // DNA 骨架配色照 v2 (#7dd3fc)
       appState.compA.addRepresentation('cartoon', {
-        sele: `nucleic and not protein and not hydrogen and not (${znSele})`,
+        sele: 'nucleic and not protein and not hydrogen and not (_ZN or :ZN or [ZN] or zinc)',
         color: '#7dd3fc', radiusType: 'size', radiusSize: 0.55, opacity: bgOpacity
       });
 
@@ -1470,18 +1504,17 @@
       appState.licoriceRepB = null;
 
       const bgOpacity = (appState.focusTarget !== 'overview') ? 0.22 : 1.0;
-      const znSele = getZincSelectionString(false);
 
       // 蛋白質配色照 v2 (紅/黃/亮綠)
       appState.compB.addRepresentation('cartoon', {
-        sele: `protein and not hydrogen and not (${znSele})`,
+        sele: 'protein and not hydrogen and not (_ZN or :ZN or [ZN] or zinc)',
         colorScheme: appState.ssSchemeIds.pymol_ss,
         aspectRatio: 5, subdiv: 12, opacity: bgOpacity
       });
 
       // DNA 骨架配色照 v2 (#7dd3fc)
       appState.compB.addRepresentation('cartoon', {
-        sele: `nucleic and not protein and not hydrogen and not (${znSele})`,
+        sele: 'nucleic and not protein and not hydrogen and not (_ZN or :ZN or [ZN] or zinc)',
         color: '#7dd3fc', radiusType: 'size', radiusSize: 0.55, opacity: bgOpacity
       });
 
@@ -1821,6 +1854,7 @@
         const rn = (r.resname || '').trim().toUpperCase();
         if (rn === 'CYM' || rn === 'CYX') r.resname = 'CYS';
         if (rn === 'HIE' || rn === 'HID' || rn === 'HIP') r.resname = 'HIS';
+        if (rn === 'ZN2') r.resname = 'ZN';
       });
     }
 
