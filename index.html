@@ -1280,14 +1280,14 @@
         appState.zincRepA = null;
       }
       const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
-      const znScale = (appState.focusTarget === 'zinc') ? 0.45 : 0.35;
+      const znScale = (appState.focusTarget === 'zinc') ? 0.22 : 0.28;
       appState.zincRepA = appState.compA.addRepresentation('spacefill', {
         sele: '_ZN or :ZN or [ZN] or zinc',
         color: '#64748b',
         scale: znScale,
         opacity: znOpacity,
         disableImpostor: true,
-        sphereDetail: 2
+        sphereDetail: 4
       });
     }
 
@@ -1298,14 +1298,14 @@
         appState.zincRepB = null;
       }
       const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
-      const znScale = (appState.focusTarget === 'zinc') ? 0.45 : 0.35;
+      const znScale = (appState.focusTarget === 'zinc') ? 0.22 : 0.28;
       appState.zincRepB = appState.compB.addRepresentation('spacefill', {
         sele: '_ZN or :ZN or [ZN] or zinc',
         color: '#64748b',
         scale: znScale,
         opacity: znOpacity,
         disableImpostor: true,
-        sphereDetail: 2
+        sphereDetail: 4
       });
     }
 
