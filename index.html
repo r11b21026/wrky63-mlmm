@@ -488,12 +488,12 @@
     }
 
     function updateTimeDisplay(frameIdx, totalFrames) {
-      const currPs = frameIdx * PS_PER_FRAME;
-      const totalPs = Math.max(0, (totalFrames - 1) * PS_PER_FRAME);
-      const currNs = (currPs / 1000).toFixed(3);
-      const totalNs = (totalPs / 1000).toFixed(3);
-      dom.simTimeDisplay.textContent = `${currPs.toFixed(0)} ps (${currNs} ns) / ${totalNs} ns`;
-    }
+    const totalNs = 1.5;
+    const ratio = totalFrames > 1 ? frameIdx / (totalFrames - 1) : 0;
+    const currNs = ratio * totalNs;
+    const currPs = currNs * 1000;
+    dom.simTimeDisplay.textContent = `${currPs.toFixed(0)} ps (${currNs.toFixed(3)} ns) / ${totalNs.toFixed(3)} ns`;
+}
 
     function registerCustomColorSchemes() {
       // 完全還原 v2 的蛋白質二級結構配色：Helix 紅 (0xFF0000)、Sheet 黃 (0xFFFF00)、Loop 亮綠 (0x00E000)
@@ -1280,7 +1280,7 @@
         appState.zincRepA = null;
       }
       const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
-      const znScale = (appState.focusTarget === 'zinc') ? 0.22 : 0.28;
+      const znScale = (appState.focusTarget === 'zinc') ? 0.15 : 0.1;
       appState.zincRepA = appState.compA.addRepresentation('spacefill', {
         sele: '_ZN or :ZN or [ZN] or zinc',
         color: '#64748b',
@@ -1298,7 +1298,7 @@
         appState.zincRepB = null;
       }
       const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
-      const znScale = (appState.focusTarget === 'zinc') ? 0.22 : 0.28;
+      const znScale = (appState.focusTarget === 'zinc') ? 0.15 : 0.1;
       appState.zincRepB = appState.compB.addRepresentation('spacefill', {
         sele: '_ZN or :ZN or [ZN] or zinc',
         color: '#64748b',
@@ -2183,8 +2183,14 @@
         const speeds = [5, 10, 15, 20];
         const curIdx = speeds.indexOf(appState.fps);
         appState.fps = speeds[(curIdx + 1) % speeds.length];
+        // 提高 FPS 時同步減少補幀數，避免渲染阻塞導致速度上不去
+        appState.interpolateStep = appState.fps >= 15 ? 2 : 6;
         dom.activeSpeedTag.textContent = `${appState.fps} FPS`;
-        configureAndSyncPlayers();
+        if (appState.isPlaying) {
+          startPlayback(); // 重新套用新的 timeout 與 step
+        } else {
+          configureAndSyncPlayers();
+        }
       });
 
       dom.btnLoopMode.addEventListener('click', () => {
