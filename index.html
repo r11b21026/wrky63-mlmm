@@ -1279,17 +1279,19 @@
         appState.compA.removeRepresentation(appState.zincRepA);
         appState.zincRepA = null;
       }
-      const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
-      const znScale = (appState.focusTarget === 'zinc') ? 0.15 : 0.1;
-      appState.zincRepA = appState.compA.addRepresentation('spacefill', {
-        sele: '_ZN or :ZN or [ZN] or zinc',
-        color: '#64748b',
-        scale: znScale,
-        opacity: znOpacity,
-        disableImpostor: true,
-        sphereDetail: 4
-      });
-    }
+  const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
+  // 強制改用固定半徑 (radiusType: 'size')，不受 vdw 半徑放大影響
+  const znRadius = (appState.focusTarget === 'zinc') ? 0.22 : 0.30;
+  appState.zincRepA = appState.compA.addRepresentation('spacefill', {
+    sele: '_ZN or :ZN or [ZN] or zinc',
+    color: '#64748b',
+    radiusType: 'size',
+    radiusSize: znRadius,
+    opacity: znOpacity,
+    disableImpostor: true,
+    sphereDetail: 4
+  });
+}
 
     function updateZincB() {
       if (!appState.compB) return;
@@ -1297,17 +1299,18 @@
         appState.compB.removeRepresentation(appState.zincRepB);
         appState.zincRepB = null;
       }
-      const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
-      const znScale = (appState.focusTarget === 'zinc') ? 0.15 : 0.1;
-      appState.zincRepB = appState.compB.addRepresentation('spacefill', {
-        sele: '_ZN or :ZN or [ZN] or zinc',
-        color: '#64748b',
-        scale: znScale,
-        opacity: znOpacity,
-        disableImpostor: true,
-        sphereDetail: 4
-      });
-    }
+  const znOpacity = (appState.focusTarget === 'k114') ? 0.22 : 1.0;
+  const znRadius = (appState.focusTarget === 'zinc') ? 0.22 : 0.30;
+  appState.zincRepB = appState.compB.addRepresentation('spacefill', {
+    sele: '_ZN or :ZN or [ZN] or zinc',
+    color: '#64748b',
+    radiusType: 'size',
+    radiusSize: znRadius,
+    opacity: znOpacity,
+    disableImpostor: true,
+    sphereDetail: 4
+  });
+}
 
     function getFocusSelectionString(isPanelA) {
       if (appState.focusTarget === 'k114') {
